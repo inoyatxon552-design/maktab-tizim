@@ -228,6 +228,9 @@ button.nvi:hover{background:rgba(255,255,255,.1)}
 .sc .n{font-weight:600;overflow-wrap:anywhere;min-width:0}
 .sc .vz{flex:none;max-width:48%;text-align:center;overflow-wrap:anywhere;font-family:var(--f-mono);font-size:12px;padding:3px 9px;border-radius:99px;background:var(--accent);color:var(--accent-ink);opacity:0;transform:translateX(6px);transition:opacity .15s,transform .15s}
 .sc:hover .vz,.sc:focus-visible .vz,.sc.open .vz{opacity:1;transform:none}
+textarea{width:100%;padding:10px 12px;border-radius:8px;border:1px solid var(--line);background:var(--surface);font:inherit;color:inherit;resize:vertical;min-height:84px}
+textarea.mono{font-family:var(--f-mono);font-size:12.5px;line-height:1.5;min-height:280px}
+.aiprog{font-size:13.5px;color:var(--muted);min-height:1em}
 </style>
 
 </head><body>
@@ -238,6 +241,7 @@ button.nvi:hover{background:rgba(255,255,255,.1)}
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <script>
 (function(){
 'use strict';
@@ -628,7 +632,252 @@ function tBank(){
   }).join('')+'</div>';
   return h+'</div>';
 }
+/* ---------- AI yordamida test tuzish ---------- */
+var AI={mode:'pdf',files:[],busy:false,pdfBusy:false,ctl:null,prog:'',integ:false,cls:{},blk:{}};
+function aiQs(){return parseQuestions(ui.f.aiText||'').qs}
+function aiFmt(qs,spaced){
+  return qs.map(function(q){return '#'+q.q+'\n'+q.o.map(function(o,j){return (j===q.c?'-+':'-')+o}).join('\n')}).join(spaced?'\n\n':'\n')+'\n';
+}
+function aiNorm(s){return String(s).toLowerCase().replace(/[^a-z0-9а-яё\u0400-\u04ff'ʻʼ‘’`]+/gi,' ').trim()}
+function aiSubNameVal(){return ui.f.aiSubName!==undefined?ui.f.aiSubName:('AI sinov '+new Date().toISOString().slice(0,10))}
+function aiUpd(fromInput){
+  var tx=$('#aiText'),c=$('#aiCnt'),p=$('#aiProg');
+  if(tx&&!fromInput&&tx.value!==(ui.f.aiText||''))tx.value=ui.f.aiText||'';
+  if(c)c.textContent=aiQs().length;
+  if(p)p.textContent=AI.prog;
+  if(fromInput)lsSet('mon_ai_text',ui.f.aiText||'');
+}
 function tTests(){
+  var sub=ui.tsub||'main';
+  var nav='<nav class="tabs" role="tablist"><button class="tab'+(sub==='main'?' on':'')+'" data-act="tsub" data-t="main">Testlar</button><button class="tab'+(sub==='ai'?' on':'')+'" data-act="tsub" data-t="ai">AI yordamida test tuzish</button></nav>';
+  return nav+(sub==='ai'?tAI():tTestsMain());
+}
+function tAI(){
+  var f=ui.f,bl=bankList(),n=aiQs().length,pdf=AI.mode==='pdf';
+  var h='<div class="panel"><h2>AI yordamida testlar tuzish</h2>'+
+    '<p class="hint">Manbani tanlang: PDF fayl(lar) yoki elektron baza (Fanlar). So\'rovingizga qarab AI savollar tuzadi. Savol <span class="mono">#</span> bilan, variantlar <span class="mono">-</span> bilan, to\'g\'ri javob <span class="mono">-+</span> bilan belgilanadi. Savollar soni cheklanmagan: AI ularni 15 tadan partiyalab tuzib boradi.</p>'+
+    '<div class="row"><button class="chip'+(pdf?' on':'')+'" data-act="aiMode" data-m="pdf">PDF yuklash</button><button class="chip'+(pdf?'':' on')+'" data-act="aiMode" data-m="bank">Elektron bazadan foydalanish</button></div>';
+  if(pdf){
+    h+='<div class="field"><label for="aiPdf">PDF fayllar (bir nechtasini tanlash mumkin)</label><input type="file" id="aiPdf" accept=".pdf,application/pdf" multiple></div>';
+    h+='<div class="field"><label for="aiPdfUrl">Elektron PDF qo\'llanma havolasi</label><div class="row"><input type="url" id="aiPdfUrl" data-k="aiPdfUrl" value="'+esc(f.aiPdfUrl||'')+'" placeholder="https://.../qollanma.pdf" autocomplete="url"><button class="ghost" data-act="aiUrlPdf"'+(AI.pdfBusy?' disabled':'')+'>Havoladan PDF qo\'shish</button></div><small class="hint">Havola ochiq bo\'lishi va server PDF faylni boshqa saytdan yuklashga ruxsat berishi kerak.</small></div>';
+    if(AI.files.length)h+='<div class="list">'+AI.files.map(function(x,i){return '<div class="li"><span>'+esc(x.name)+' <small>'+(x.size/1048576).toFixed(1)+' MB</small></span><button class="danger sm" data-act="aiRm" data-i="'+i+'">Olib tashlash</button></div>'}).join('')+'</div>';
+    h+='<p class="hint">Jami hajm 22 MB gacha, bir PDF taxminan 100 betgacha. Kattaroq kitoblarni bo\'laklarga bo\'lib yuklang.</p>';
+  }else{
+    h+='<div class="field"><label for="aiSub">Fan (elektron baza)</label><select id="aiSub" data-k="aiSub">'+opts(bl.map(function(b){return [b.id,b.name+' ('+b.qs.length+')']}),f.aiSub,'— tanlang —')+'</select></div>'+
+      '<p class="hint">Bazadagi mavjud savollar mavzu va uslub namunasi bo\'ladi, AI ulardan farqli yangi savollar tuzadi.</p>';
+    if(!bl.length)h+='<div class="note">Baza bo\'sh. Avval «Fanlar» bo\'limida fan va savollarni import qiling.</div>';
+  }
+  h+='<div class="field"><label for="aiReq">So\'rov (nimadan, qaysi mavzu, qiyinlik)</label><textarea id="aiReq" data-k="aiReq" rows="3" placeholder="Masalan: 5-bobdan, o\'rtacha qiyinlikdagi, amaliy masalalar ham bo\'lsin">'+esc(f.aiReq||'')+'</textarea></div>'+
+    '<div class="grid"><div class="field"><label for="aiCount">Savollar soni (cheklanmagan)</label><input type="number" id="aiCount" data-k="aiCount" min="1" value="'+esc(f.aiCount||'15')+'"></div>'+
+    '<div class="field"><label for="aiKey">AI kaliti (API key)</label><input type="password" id="aiKey" data-k="aiKey" value="'+esc(f.aiKey||'')+'" autocomplete="off" placeholder="sk-ant-..."></div>'+
+    '<div class="field"><label for="aiModel">Model</label><input type="text" id="aiModel" data-k="aiModel" value="'+esc(f.aiModel||'claude-sonnet-5-5')+'" autocomplete="off"></div></div>'+
+    '<p class="hint">Kalit faqat shu qurilmada (brauzer xotirasida) saqlanadi, umumiy bazaga yozilmaydi. Umumiy kompyuterda ishlatsangiz, ishingiz tugagach kalitni o\'chirib qo\'ying.</p>'+
+    '<div class="row">'+(AI.busy?'<button class="danger" data-act="aiStop">To\'xtatish</button>':'<button class="primary" data-act="aiGen">AI bilan savollar tuzish</button>')+'</div>'+
+    '<div class="aiprog" id="aiProg">'+esc(AI.prog)+'</div></div>';
+  h+='<div class="panel"><div class="row" style="justify-content:space-between"><h2>Tuzilgan savollar</h2><span class="hint">Jami: <b id="aiCnt">'+n+'</b> ta</span></div>'+
+    '<textarea id="aiText" data-k="aiText" class="mono" spellcheck="false" placeholder="Savollar shu yerda paydo bo\'ladi. Kerak bo\'lsa qo\'lda tahrirlashingiz mumkin.">'+esc(f.aiText||'')+'</textarea>'+
+    '<div class="row"><button class="ghost" data-act="aiTxt">TXT yuklab olish</button><button class="ghost" data-act="aiDocx">DOCX yuklab olish</button><button class="primary" data-act="aiInteg">Testni qo\'llash</button><button class="danger" data-act="aiClear">Tozalash</button></div></div>';
+  if(AI.integ&&n){
+    h+='<div class="panel"><h2>Testni sinf va bloklarga biriktirish</h2><p class="hint">Savollar yangi fan sifatida saqlanadi va tanlangan sinf hamda bloklarga test qilib biriktiriladi. O\'quvchilar o\'z sinfi, choragi va blokiga mos testni ko\'radi. Har bir testda 15 ta savol beriladi, shu sababli kamida 15 ta savol kerak. Allaqachon test tuzilgan sinf/blok juftliklari o\'zgartirilmaydi.</p>'+
+      '<div class="grid"><div class="field"><label for="aiSubName">Fan nomi</label><input type="text" id="aiSubName" data-k="aiSubName" value="'+esc(aiSubNameVal())+'"></div>'+
+      '<div class="field"><label for="aiQ">Chorak</label><select id="aiQ" data-k="aiQ">'+opts(qOpts,f.aiQ||'1')+'</select></div>'+
+      '<div class="field"><label for="aiCode">Kirish kodi</label><div class="row" style="flex-wrap:nowrap"><input type="text" id="aiCode" data-k="aiCode" value="'+val('aiCode')+'" autocomplete="off"><button class="ghost" data-act="aiGenCode" type="button">Yaratish</button></div></div></div>'+
+      '<div class="lbl">Sinflar</div><div class="chips">'+classes.map(function(c){return '<button class="chip'+(AI.cls[c]?' on':'')+'" data-act="aiCls" data-c="'+c+'">'+c+'-sinf</button>'}).join('')+'<button class="chip" data-act="aiClsAll">Hammasi</button></div>'+
+      '<div class="lbl">Bloklar</div><div class="chips">'+blocks().map(function(o){return '<button class="chip'+(AI.blk[o.id]?' on':'')+'" data-act="aiBlk" data-b="'+o.id+'">'+esc(o.name)+'</button>'}).join('')+'</div>'+
+      '<div class="row"><button class="primary" data-act="aiRun">Tanlangan bloklarga testni biriktirish</button></div></div>';
+  }
+  return h;
+}
+async function aiAddPdfs(list){
+  var files=Array.prototype.slice.call(list),tot=AI.files.reduce(function(s,x){return s+x.size},0);
+  for(var i=0;i<files.length;i++){
+    var fl=files[i];
+    if(!/\.pdf$/i.test(fl.name)&&fl.type!=='application/pdf'){toast(fl.name+': PDF emas.','err');continue}
+    if(tot+fl.size>22*1048576){toast("PDF hajmi juda katta (jami 22 MB gacha). Faylni bo'laklarga bo'ling.",'err');break}
+    try{
+      var b64=await new Promise(function(res,rej){var r=new FileReader();r.onload=function(){res(String(r.result).split(',')[1])};r.onerror=function(){rej(new Error('o\'qib bo\'lmadi'))};r.readAsDataURL(fl)});
+      AI.files.push({name:fl.name,size:fl.size,b64:b64});tot+=fl.size;
+    }catch(e){toast(fl.name+": o'qib bo'lmadi.",'err')}
+  }
+  render();
+}
+async function aiAddPdfUrl(){
+  var raw=(ui.f.aiPdfUrl||'').trim(),url;
+  if(!raw){toast('PDF havolasini kiriting.','err');return}
+  try{url=new URL(raw)}catch(e){toast('PDF havolasi noto\'g\'ri. To\'liq https:// yoki http:// manzilini kiriting.','err');return}
+  if((url.protocol!=='https:'&&url.protocol!=='http:')||url.username||url.password){toast('Faqat login/parolsiz HTTP yoki HTTPS PDF havolasidan foydalaning.','err');return}
+  var currentSize=AI.files.reduce(function(sum,file){return sum+file.size},0);
+  if(AI.pdfBusy)return;
+  AI.pdfBusy=true;AI.prog='PDF havoladan yuklanmoqda...';render();
+  try{
+    var response=await fetch(url.href,{mode:'cors',credentials:'omit',redirect:'follow'});
+    if(!response.ok)throw new Error('Server HTTP '+response.status+' xatosini qaytardi.');
+    var finalUrl=new URL(response.url||url.href);
+    if(finalUrl.protocol!=='https:'&&finalUrl.protocol!=='http:')throw new Error('PDF havolasi xavfsiz bo\'lmagan manzilga yo\'naltirildi.');
+    var len=+(response.headers.get('content-length')||0);
+    if(len&&currentSize+len>22*1048576)throw new Error('PDF hajmi jami 22 MB chegarasidan oshadi.');
+    var blob=await response.blob();
+    if(currentSize+blob.size>22*1048576)throw new Error('PDF hajmi jami 22 MB chegarasidan oshadi.');
+    var sig=new Uint8Array(await blob.slice(0,5).arrayBuffer());
+    if(sig.length!==5||String.fromCharCode.apply(null,sig)!=='%PDF-')throw new Error('Havolada haqiqiy PDF fayl topilmadi.');
+    var b64=await new Promise(function(resolve,reject){
+      var reader=new FileReader();
+      reader.onload=function(){resolve(String(reader.result).split(',')[1])};
+      reader.onerror=function(){reject(new Error('PDF faylni o\'qib bo\'lmadi.'))};
+      reader.readAsDataURL(blob);
+    });
+    var name=decodeURIComponent(finalUrl.pathname.split('/').pop()||'qollanma.pdf');
+    AI.files.push({name:name,size:blob.size,b64:b64});
+    ui.f.aiPdfUrl='';
+    AI.prog='PDF qo\'llanma qo\'shildi: '+name;
+  }catch(e){
+    var msg=e&&e.message||String(e);
+    if(e instanceof TypeError)msg='PDF havolasiga ulanib bo\'lmadi. Manzilni tekshiring; sayt CORS orqali yuklashga ruxsat bermasligi mumkin.';
+    AI.prog='Xatolik: '+msg;toast(msg,'err');
+  }finally{
+    AI.pdfBusy=false;render();
+  }
+}
+function aiParseBatch(text){
+  text=String(text||'').replace(/```[a-z]*/gi,'').replace(/\r/g,'');
+  var blocks_=text.split(/^[ \t]*#/m).slice(1),out=[];
+  blocks_.forEach(function(b){
+    var plus=(b.match(/^[ \t]*-[ \t]*\+/gm)||[]).length;
+    var p=parseQuestions('#'+b);
+    if(p.qs.length===1&&plus===1&&p.qs[0].o.length>=3)out.push(p.qs[0]);
+  });
+  return out;
+}
+function aiShuffleOpts(q){
+  if(q.o.some(function(o){return /hammasi|barchasi|yuqoridagi|a va b|b va c|all of|none of|ничего|все/i.test(o)}))return q;
+  var idx=q.o.map(function(_,i){return i});shuffle(idx);
+  return {q:q.q,o:idx.map(function(i){return q.o[i]}),c:idx.indexOf(q.c)};
+}
+async function aiGenerate(){
+  var f=ui.f,key=(f.aiKey||'').trim(),model=(f.aiModel||'').trim()||'claude-sonnet-5-5';
+  var total=Math.max(1,parseInt(f.aiCount,10)||15),req=(f.aiReq||'').trim(),bankTxt='';
+  if(!key){toast('AI kalitini (API key) kiriting.','err');return}
+  if(AI.mode==='pdf'&&!AI.files.length){toast('Avval PDF fayl yuklang yoki havolasidan qo\'shing.','err');return}
+  if(AI.mode==='bank'){
+    var bk=D.bank[f.aiSub];
+    if(!bk||!(bk.qs||[]).length){toast('Bazadan fanni tanlang.','err');return}
+    bankTxt=aiFmt(shuffle(bk.qs.slice()).slice(0,200));
+  }
+  lsSet('mon_ai_key',key);lsSet('mon_ai_model',model);
+  AI.busy=true;AI.ctl=new AbortController();AI.prog='Boshlanmoqda...';render();
+  var sys="Sen maktab o'qituvchilari uchun test savollari tuzadigan yordamchisan. Faqat so'ralgan formatda javob ber: hech qanday kirish so'zi, izoh, sarlavha, raqamlash yoki markdown yozma.\n"+
+    "FORMAT: har bir savol # belgisi bilan boshlansin (masalan: #Qaysi son tub?). Har bir javob varianti alohida qatordan - belgisi bilan boshlansin. To'g'ri javob oldiga + qo'yilsin (masalan: -+7). Har bir savolda aynan 4 ta variant va faqat bittasi to'g'ri bo'lsin. Variantlarga A), B) kabi harf yozma. Savollar aniq, bir ma'noli va manbaga mos bo'lsin.";
+  var produced=0,fails=0,batchNo=0,err=null;
+  try{
+    while(produced<total&&fails<3){
+      batchNo++;
+      var k=Math.min(15,total-produced),have=aiQs(),seen={};
+      have.forEach(function(q){seen[aiNorm(q.q)]=1});
+      var avoid=have.slice(-150).map(function(q){return '- '+q.q.slice(0,90)}).join('\n');
+      var content=[];
+      if(AI.mode==='pdf'){
+        AI.files.forEach(function(x,i){
+          var d={type:'document',source:{type:'base64',media_type:'application/pdf',data:x.b64}};
+          if(i===AI.files.length-1)d.cache_control={type:'ephemeral'};
+          content.push(d);
+        });
+      }
+      var txt="Foydalanuvchi so'rovi: "+(req||"Materialdan umumiy savollar tuz.")+"\nSavollar tili: material tilida (noaniq bo'lsa o'zbek tilida).\nShu safar aynan "+k+" ta YANGI savol tuz."+
+        (batchNo>1?"\nBu "+batchNo+"-partiya: materialning avvalgi savollarda qamralmagan boshqa qismlaridan savollar ol.":"")+
+        (avoid?"\n\nQuyidagi savollar allaqachon tuzilgan. Ularni va ularga o'xshashlarini takrorlama:\n"+avoid:"")+
+        (AI.mode==='bank'?"\n\nElektron bazadagi namunaviy savollar (mavzu va uslub uchun manba; nusxa ko'chirma, farqli yangi savollar tuz):\n"+bankTxt:"");
+      content.push({type:'text',text:txt});
+      AI.prog='Savollar tuzilmoqda: '+produced+' / '+total+' ('+batchNo+'-partiya)...';aiUpd();
+      var res=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',signal:AI.ctl.signal,
+        headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+        body:JSON.stringify({model:model,max_tokens:4096,system:sys,messages:[{role:'user',content:content}]})});
+      var data=await res.json().catch(function(){return {}});
+      if(!res.ok)throw new Error((data.error&&data.error.message)||('HTTP '+res.status));
+      var out=(data.content||[]).map(function(c){return c.type==='text'?c.text:''}).join('\n');
+      var added=[];
+      aiParseBatch(out).forEach(function(q){
+        var nk=aiNorm(q.q);if(seen[nk])return;seen[nk]=1;
+        if(produced+added.length>=total)return;
+        added.push(aiShuffleOpts(q));
+      });
+      if(added.length){
+        ui.f.aiText=aiFmt(aiQs().concat(added),false);
+        produced+=added.length;fails=0;lsSet('mon_ai_text',ui.f.aiText);
+      }else fails++;
+      aiUpd();
+    }
+  }catch(e){err=e}
+  AI.busy=false;AI.ctl=null;
+  if(err&&err.name==='AbortError'){AI.prog="To'xtatildi. Qo'shildi: "+produced+' ta savol.'}
+  else if(err){AI.prog='Xatolik: '+(err.message||err);toast('AI xatosi: '+(err.message||err),'err')}
+  else if(produced<total){AI.prog="Qo'shildi: "+produced+' ta savol (so\'ralgan '+total+' tadan). Material yetarli bo\'lmagan bo\'lishi mumkin.'}
+  else{AI.prog='Tayyor: '+produced+" ta yangi savol qo'shildi."}
+  render();
+}
+function aiSaveBytes(fname,data,mime){
+  if(!DL){
+    try{var a=document.createElement('a');a.href=URL.createObjectURL(new Blob([data],{type:mime}));a.download=fname;document.body.appendChild(a);a.click();a.remove();toast('Fayl yuklab olindi')}
+    catch(e){toast("Faylni saqlab bo'lmadi.",'err')}
+    return Promise.resolve();
+  }
+  return DL.save({filename:fname,data:data}).then(function(){toast('Fayl saqlandi')},function(e){if(!e||e.code!=='declined')toast("Faylni saqlab bo'lmadi.",'err')});
+}
+function xmlEsc(s){return String(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')}
+async function aiDocxBytes(qs){
+  var z=new JSZip(),ps='';
+  qs.forEach(function(q){
+    ps+='<w:p><w:r><w:t xml:space="preserve">'+xmlEsc('#'+q.q)+'</w:t></w:r></w:p>';
+    q.o.forEach(function(o,j){ps+='<w:p><w:r><w:t xml:space="preserve">'+xmlEsc((j===q.c?'-+':'-')+o)+'</w:t></w:r></w:p>'});
+    ps+='<w:p/>';
+  });
+  z.file('[Content_Types].xml','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>');
+  z.file('_rels/.rels','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>');
+  z.file('word/document.xml','<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'+ps+'<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr></w:body></w:document>');
+  return z.generateAsync({type:'uint8array',compression:'DEFLATE'});
+}
+async function aiSave(kind){
+  var qs=aiQs();
+  if(!qs.length){toast("Saqlash uchun savollar yo'q.",'err');return}
+  var base='ai-testlar-'+new Date().toISOString().slice(0,10);
+  if(kind==='txt'){await aiSaveBytes(base+'.txt',new TextEncoder().encode(aiFmt(qs,true)),'text/plain;charset=utf-8');return}
+  if(typeof JSZip==='undefined'){toast("DOCX kutubxonasi yuklanmadi. Internetni tekshiring yoki TXT yuklab oling.",'err');return}
+  try{await aiSaveBytes(base+'.docx',await aiDocxBytes(qs),'application/vnd.openxmlformats-officedocument.wordprocessingml.document')}
+  catch(e){toast("DOCX yaratib bo'lmadi: "+(e&&e.message||e),'err')}
+}
+function comFor(b){
+  var last=Object.keys(D.tests).map(function(i){return D.tests[i]}).filter(function(t){return t.com&&+t.b===+b}).sort(function(a,c){return (c.ts||0)-(a.ts||0)})[0];
+  return last?Object.assign({},last.com):{};
+}
+async function aiIntegrate(){
+  var f=ui.f,aq=aiQs(),nm=aiSubNameVal().trim(),code=(f.aiCode||'').trim(),qn=+(f.aiQ||1);
+  var cs=classes.filter(function(c){return AI.cls[c]}),bs=blocks().filter(function(o){return AI.blk[o.id]});
+  if(aq.length<15){toast('Test uchun kamida 15 ta savol kerak.','err');return}
+  if(!nm){toast('Fan nomini kiriting.','err');return}
+  if(!cs.length){toast('Kamida 1 ta sinfni tanlang.','err');return}
+  if(!bs.length){toast('Kamida 1 ta blokni tanlang.','err');return}
+  if(!code){toast('Kirish kodini kiriting.','err');return}
+  var ex=bankList().filter(function(b){return b.name.toLowerCase()===nm.toLowerCase()})[0];
+  var id=ex?ex.id:'s'+Date.now().toString(36),qs=ex?ex.qs.slice():[],seen={};
+  qs.forEach(function(q){seen[q.q]=1});
+  aq.forEach(function(q){if(!seen[q.q]){qs.push(q);seen[q.q]=1}});
+  if(JSON.stringify(qs).length>240000){toast("Savollar hajmi juda katta. Savollar sonini kamaytiring.",'err');return}
+  if(!(await safe(function(){return put('bank',id,{name:ex?ex.name:nm,qs:qs})})))return;
+  var made=0,skipped=[],stop=false;
+  for(var i=0;i<cs.length&&!stop;i++){
+    for(var j=0;j<bs.length;j++){
+      var key=tid(cs[i],qn,bs[j].id);
+      if(D.tests[key]){skipped.push(cs[i]+'-sinf '+bs[j].name);continue}
+      var t={cls:cs[i],q:qn,b:+bs[j].id,subs:[id],com:comFor(bs[j].id),code:code,ts:Date.now()};
+      if(!(await safe(function(){return put('tests',key,t)}))){stop=true;break}
+      made++;
+    }
+  }
+  toast(made+" ta test qo'shildi"+(skipped.length?'. Allaqachon mavjud (o\'tkazildi): '+skipped.join(', '):''),skipped.length&&!made?'err':undefined);
+  if(made){ui.tab='tests';ui.tsub='main';AI.integ=false}
+  render();
+}
+
+function tTestsMain(){
   var f=ui.f,bl=bankList(),bo=bl.map(function(b){return [b.id,b.name+' ('+b.qs.length+')']});
   var exb=(D.cfg.blocks&&D.cfg.blocks.list)||[];
   var h='<div class="panel"><h2>Bloklar</h2><p class="hint">1–3-bloklar doimiy. Qo\'shimcha blok kerak bo\'lsa, nomini yozib qo\'shing (masalan: 4-blok). Har bir blokka 1 tadan 3 tagacha fan biriktirish mumkin, mas\'ul shaxslar esa har bir test uchun alohida kiritiladi.</p><div class="chips">'+blocks().map(function(o){return '<span class="pill">'+esc(o.name)+'</span>'}).join('')+'</div>'+
@@ -832,6 +1081,21 @@ async function act(a,el){
       var fb=$('#finBox');
       fb.innerHTML='<div class="confirm"><span>Testni yakunlaysizmi? Keyin javoblarni o\'zgartirib bo\'lmaydi.</span><div class="row"><button class="primary sm" data-act="finishGo">Ha, yakunlash</button><button class="ghost sm" data-act="finishNo">Qaytish</button></div></div>';break}
     case 'finishNo':$('#finBox').innerHTML='';break;
+    case 'tsub':ui.tsub=el.dataset.t;render();break;
+    case 'aiMode':AI.mode=el.dataset.m;render();break;
+    case 'aiRm':AI.files.splice(+el.dataset.i,1);render();break;
+    case 'aiUrlPdf':aiAddPdfUrl();break;
+    case 'aiGen':aiGenerate();break;
+    case 'aiStop':if(AI.ctl)AI.ctl.abort();break;
+    case 'aiTxt':aiSave('txt');break;
+    case 'aiDocx':aiSave('docx');break;
+    case 'aiClear':if(!AI.busy){ui.f.aiText='';lsDel('mon_ai_text');AI.prog='';AI.integ=false;render()}break;
+    case 'aiInteg':if(!aiQs().length){toast("Avval savollar tuzing.",'err');return}AI.integ=!AI.integ;render();break;
+    case 'aiGenCode':ui.f.aiCode=String(Math.floor(1000+Math.random()*9000));render();break;
+    case 'aiCls':AI.cls[el.dataset.c]=!AI.cls[el.dataset.c];render();break;
+    case 'aiClsAll':{var allOn=classes.every(function(c){return AI.cls[c]});classes.forEach(function(c){AI.cls[c]=!allOn});render();break}
+    case 'aiBlk':AI.blk[el.dataset.b]=!AI.blk[el.dataset.b];render();break;
+    case 'aiRun':aiIntegrate();break;
     case 'finishGo':finish(false);break;
   }
 }
@@ -873,7 +1137,7 @@ async function exportXlsx(){
 document.addEventListener('click',function(e){var t=e.target.closest('[data-act]');if(t&&!t.disabled)act(t.dataset.act,t)});
 document.addEventListener('input',function(e){
   var t=e.target;
-  if(t.dataset&&t.dataset.k){ui.f[t.dataset.k]=t.value;if(t.dataset.k==='nameQ')refreshNames()}
+  if(t.dataset&&t.dataset.k){ui.f[t.dataset.k]=t.value;if(t.dataset.k==='nameQ')refreshNames();if(t.dataset.k==='aiText')aiUpd(true)}
 });
 document.addEventListener('change',function(e){
   var t=e.target;
@@ -892,6 +1156,7 @@ document.addEventListener('change',function(e){
     if(test)safe(function(){return put('tests',tId,Object.assign({},test,{resp:t.value.trim()}))});return}
   if(t.id==='fStu'&&t.files[0])readStudents(t.files[0]);
   if(t.id==='fSub'&&t.files[0])readSubject(t.files[0]);
+  if(t.id==='aiPdf'&&t.files.length)aiAddPdfs(t.files);
 });
 async function readStudents(file){
   try{
@@ -916,6 +1181,7 @@ async function readSubject(file){
 
 /* ---------- start ---------- */
 (async function(){
+  ui.f.aiKey=lsGet('mon_ai_key')||'';ui.f.aiModel=lsGet('mon_ai_model')||'';ui.f.aiText=lsGet('mon_ai_text')||'';
   await initStore();
   var saved=lsGet('mon_run');
   if(saved){try{var r=JSON.parse(saved);if(r&&r.qs){ui.run=r;ui.view='run'}}catch(e){lsDel('mon_run')}}
